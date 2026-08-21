@@ -218,26 +218,23 @@ def main(flood_files_config, flood_characteristics):
                 plt.savefig(output_path, dpi=300, bbox_inches='tight')
                 plt.close()
 
-                print(f"  ✓ {output_filename}")
+                print(f"  Saved {output_filename}")
                 total_maps += 1
             else:
                 print(f"  Warning: Column '{char}' not found in {file_config['filename']}")
 
-    print(f"\nCompleted! Generated {total_maps} flood maps in: {output_dir}")
+    print(f"\nGenerated {total_maps} flood maps in: {output_dir}")
 
 if __name__ == "__main__":
-
-    # ========== CONFIGURE YOUR FLOOD MAPPING HERE ==========
-
-    # Define the flood files to process
-    # (Auto-discover all coastal/pluvial/fluvial 100-year CSVs for 2020/2050/2100 in the folder)
+    # Discover selected 100-year flood layers for the target years.
     workflow_dir = Path(__file__).resolve().parent
-    base_path = Path(os.environ.get('GLOBAL_RAIL_DATA_DIR', workflow_dir / 'data')) / 'process'
+    base_path = Path(
+        os.environ.get('GLOBAL_RAIL_DATA_DIR', workflow_dir / 'data')
+    ).expanduser() / 'process'
     flood_data_dir = base_path / "flood" / "global" / "Roger2025_process"
     flood_files_config = discover_flood_files_config(
         flood_data_dir=flood_data_dir,
         target_years=(2020, 2050, 2100),
-        #include_flood_types=("combinedFlood", "coastalFlood", "pluvialFlood", "fluvialFlood"),
         include_flood_types=("combinedFlood",),
         include_ssp=("ssp245",),
         version_suffix="_v2",
@@ -246,12 +243,8 @@ if __name__ == "__main__":
     for item in flood_files_config:
         print(f"  - {item['filename']}")
 
-    # Define which flood characteristics to map
     flood_characteristics = [
         'average_flood_depth',
-        #'area_inundated_km2'
     ]
-
-    # ================================================================
 
     main(flood_files_config, flood_characteristics)

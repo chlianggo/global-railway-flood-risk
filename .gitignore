@@ -1,6 +1,12 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+.env
+.env.*
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
 data/
 outputs/
 checkpoints/
@@ -10,4 +16,9 @@ checkpoints/
 *.npy
 *.pkl
 *.shp
+*.shx
+*.dbf
+*.prj
+*.tif
+*.tiff
 *.xlsx

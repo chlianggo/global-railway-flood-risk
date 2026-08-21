@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
+"""Estimate global station-level railway flood risk and produce summary outputs."""
 
-# =================================== IMPORTS =====================================
 import geopandas as gpd
 import pandas as pd
 import numpy as np
@@ -14,23 +14,12 @@ import warnings
 
 warnings.filterwarnings('ignore')
 
-# ========================= CONFIGURATION CONSTANTS ===============================
-# Risk category thresholds (used in categorize_risk function)
-'''
 RISK_THRESHOLDS = {
-    'VL': 0.25,   # Very Low: < 0.1
-    'L':  0.55,    # Low: 0.1 - 0.3
-    'M':  0.65,    # Medium: 0.3 - 0.5
-    'H':  0.7,    # High: 0.5 - 0.7
-    'VH': 0.8    # Very High: >= 0.7
-}
-'''
-RISK_THRESHOLDS = {
-    'VL': 0.2,   # Very Low: < 0.1
-    'L':  0.4,    # Low: 0.1 - 0.3
-    'M':  0.6,    # Medium: 0.3 - 0.5
-    'H':  0.8,    # High: 0.5 - 0.7
-    'VH': 1    # Very High: >= 0.7
+    'VL': 0.2,
+    'L': 0.4,
+    'M': 0.6,
+    'H': 0.8,
+    'VH': 1.0,
 }
 
 # Risk visualization color scheme (ColorBrewer diverging palette)
@@ -46,7 +35,6 @@ RISK_COLORS = {
 RISK_CATEGORY_ORDER = ['VL', 'L', 'M', 'H', 'VH']
 
 
-# ==================== MAIN CLASS: GlobalFloodRiskRatioBased =====================
 class GlobalFloodRiskRatioBased:
 
     def __init__(
@@ -70,7 +58,9 @@ class GlobalFloodRiskRatioBased:
 
         # Define directory structure
         workflow_dir = Path(__file__).resolve().parent
-        self.base_path = Path(os.environ.get('GLOBAL_RAIL_DATA_DIR', workflow_dir / 'data'))
+        self.base_path = Path(
+            os.environ.get('GLOBAL_RAIL_DATA_DIR', workflow_dir / 'data')
+        ).expanduser()
         self.hazard_results_path = self.base_path / "results" / "flood_hazard"
         self.ssp_data_path = self.base_path / "data" / "process" / "population" / "SSP database"
         self.gdp_results_path = self.base_path / "results" / "GDP"
@@ -84,7 +74,7 @@ class GlobalFloodRiskRatioBased:
 
         # Initialize empty data containers (populated by load methods)
         self.hazard_data = {}           # {scenario_name: GeoDataFrame}
-        self.vulnerability_data = {}    # {'total'/'elderly'/'education'/'combined': DataFrame}
+        self.vulnerability_data = {}    # total, elderly and combined population tables
         self.gdp_v3_data = None         # {scenario_name: numpy array} - GDP vulnerability (V3)
         self.track_exposure_v4_data = None  # {scenario_name: DataFrame} - total rail track-km-per-station index (V4)
         self.track_exposure_v4_meta = {}
@@ -97,7 +87,7 @@ class GlobalFloodRiskRatioBased:
         print(f"Output prefix: {self.output_prefix or '(none)'}")
         print(f"Results will be saved to: {self.results_path}")
 
-    # ===================== SECTION 1: DATA LOADING METHODS ======================
+    # Data loading
 
     def load_hazard_data(self):
 
@@ -355,9 +345,7 @@ class GlobalFloodRiskRatioBased:
             # Define sheet names based on SSP scenario
             total_sheet = f"Total_{self.ssp_scenario}"
             elderly_sheet = f"65Plus_{self.ssp_scenario}"
-            # education_sheet = f"BlSecd_{self.ssp_scenario}"  # COMMENTED OUT: Not using education as vulnerability factor
-
-            # Load TOTAL population (NEW - required for ratio calculation)
+            # Total population is required to express elderly exposure as a ratio.
             print(f"\nLoading total population data...")
             total_data = pd.read_excel(ssp_excel_path, sheet_name=total_sheet)
             print(f"  [OK] Loaded {total_sheet}: {len(total_data)} countries/regions")
@@ -367,20 +355,12 @@ class GlobalFloodRiskRatioBased:
             elderly_data = pd.read_excel(ssp_excel_path, sheet_name=elderly_sheet)
             print(f"  [OK] Loaded {elderly_sheet}: {len(elderly_data)} countries/regions")
 
-            # # Load LOW EDUCATION population (below secondary education)  # COMMENTED OUT: Not using education
-            # print(f"Loading low education population data...")
-            # education_data = pd.read_excel(ssp_excel_path, sheet_name=education_sheet)
-            # print(f"  [OK] Loaded {education_sheet}: {len(education_data)} countries/regions")
-
             # Verify target year exists in all datasets
             missing_year = []
             if self.target_year not in total_data.columns:
                 missing_year.append("total population")
             if self.target_year not in elderly_data.columns:
                 missing_year.append("elderly population")
-            # if self.target_year not in education_data.columns:  # COMMENTED OUT: Not using education
-            #     missing_year.append("education data")
-
             if missing_year:
                 print(f"ERROR: Target year {self.target_year} not found in: {', '.join(missing_year)}")
                 print(f"Available years: {[c for c in total_data.columns if isinstance(c, int)]}")
@@ -395,9 +375,6 @@ class GlobalFloodRiskRatioBased:
                 'elderly': elderly_data[['shapeISO', 'COUNTRY', self.target_year]].rename(
                     columns={self.target_year: 'elderly_pop'}
                 ),
-                # 'education': education_data[['shapeISO', 'COUNTRY', self.target_year]].rename(  # COMMENTED OUT: Not using education
-                #     columns={self.target_year: 'low_education_pop'}
-                # )
             }
 
             print(f"Successfully extracted vulnerability data for {self.target_year}")
@@ -409,7 +386,7 @@ class GlobalFloodRiskRatioBased:
             traceback.print_exc()
             return False
 
-    # ============= SECTION 2: VULNERABILITY CALCULATION METHODS ==================
+    # Vulnerability calculation
 
     def _load_vulnerability_for_year(self, year):
         """
@@ -445,7 +422,7 @@ class GlobalFloodRiskRatioBased:
             elderly_ratio = vuln_merged['elderly_pop'] / vuln_merged['total_pop']
             elderly_ratio = elderly_ratio.fillna(0)
 
-            # Normalize for reference
+            # Retain a normalized series for comparison and plotting.
             elderly_ratio_array = elderly_ratio.values
             elderly_min, elderly_max = elderly_ratio_array.min(), elderly_ratio_array.max()
             if elderly_max > elderly_min:
@@ -472,22 +449,19 @@ class GlobalFloodRiskRatioBased:
         print("\nThis process calculates vulnerability as elderly population RATIO")
         print("to avoid bias towards populous countries like China and India.")
 
-        # Merge population datasets (total and elderly only)
+        # Merge total and elderly population datasets.
         print("\nMerging population datasets...")
         vulnerability_merged = (
             self.vulnerability_data['total']
             .merge(self.vulnerability_data['elderly'], on=['shapeISO', 'COUNTRY'], how='inner')
-            # .merge(self.vulnerability_data['education'], on=['shapeISO', 'COUNTRY'], how='inner')  # COMMENTED OUT: Not using education
         )
 
         # Handle missing data (fill with safe defaults)
         vulnerability_merged['total_pop'] = vulnerability_merged['total_pop'].fillna(1)  # Avoid division by zero
         vulnerability_merged['elderly_pop'] = vulnerability_merged['elderly_pop'].fillna(0)
-        # vulnerability_merged['low_education_pop'] = vulnerability_merged['low_education_pop'].fillna(0)  # COMMENTED OUT: Not using education
-
         print(f"Merged data for {len(vulnerability_merged)} countries/regions")
 
-        # ----------------------- STEP 1: Calculate Raw Ratios -----------------------
+        # Calculate the elderly share of the population.
         print("\n" + "-"*80)
         print("STEP 1/3: Calculating vulnerability as elderly population RATIO")
         print("-"*80)
@@ -496,21 +470,12 @@ class GlobalFloodRiskRatioBased:
         elderly_ratio = vulnerability_merged['elderly_pop'] / vulnerability_merged['total_pop']
         elderly_ratio = elderly_ratio.fillna(0)
 
-        # # Calculate low education ratio (percentage with below-secondary education)  # COMMENTED OUT: Not using education
-        # education_ratio = vulnerability_merged['low_education_pop'] / vulnerability_merged['total_pop']
-        # education_ratio = education_ratio.fillna(0)
-
         print(f"Elderly ratio (65+):")
         print(f"  Range: {elderly_ratio.min():.4f} - {elderly_ratio.max():.4f}")
         print(f"  Mean: {elderly_ratio.mean():.4f} (= {elderly_ratio.mean()*100:.1f}% average)")
         print(f"  Example: 0.15 means 15% of population is elderly")
 
-        # print(f"\nLow education ratio (below secondary):")  # COMMENTED OUT: Not using education
-        # print(f"  Range: {education_ratio.min():.4f} - {education_ratio.max():.4f}")
-        # print(f"  Mean: {education_ratio.mean():.4f} (= {education_ratio.mean()*100:.1f}% average)")
-        # print(f"  Example: 0.25 means 25% have low education")
-
-        # --------------- STEP 2: Calculate Normalized Versions (Reference Only) ----------------
+        # Normalize the ratio for comparison and plotting.
         print("\n" + "-"*80)
         print("STEP 2/3: Normalizing ratios to 0-1 range (for reference only)")
         print("-"*80)
@@ -524,32 +489,19 @@ class GlobalFloodRiskRatioBased:
         else:
             V1_normalized = np.zeros_like(elderly_ratio_array)
 
-        # # Normalize education ratio using min-max normalization  # COMMENTED OUT: Not using education
-        # education_ratio_array = education_ratio.values
-        # education_min, education_max = education_ratio_array.min(), education_ratio_array.max()
-        # if education_max > education_min:
-        #     V2_normalized = (education_ratio_array - education_min) / (education_max - education_min)
-        # else:
-        #     V2_normalized = np.zeros_like(education_ratio_array)
-
         print(f"V1 (normalized elderly): {V1_normalized.min():.3f} - {V1_normalized.max():.3f}")
-        # print(f"V2 (normalized education): {V2_normalized.min():.3f} - {V2_normalized.max():.3f}")  # COMMENTED OUT: Not using education
 
-        # ---------- STEP 3: Create Combined Index Using RAW Ratios (THE KEY STEP) -------------
+        # Use the raw ratio so the index retains a direct population interpretation.
         print("\n" + "-"*80)
         print("STEP 3/3: Creating vulnerability index using RAW RATIO (elderly only)")
         print("-"*80)
-        print("IMPORTANT: We use RAW ratio, NOT normalized value!")
+        print("The raw elderly ratio is used in the risk calculation.")
 
         # Vulnerability index = elderly ratio only (no averaging needed with single factor)
         vulnerability_index_raw = elderly_ratio
 
-        # # Combined vulnerability = average of two raw ratios  # COMMENTED OUT: Not using education
-        # vulnerability_index_raw = (elderly_ratio + education_ratio) / 2
-
-        # Also calculate normalized version (for comparison, but not used)
+        # The normalized series is exported for comparison but is not used in risk.
         vulnerability_index_normalized = V1_normalized
-        # vulnerability_index_normalized = (V1_normalized + V2_normalized) / 2  # COMMENTED OUT: Not using education
 
         print(f"\nVulnerability index (RAW elderly ratio):")
         print(f"  Range: {vulnerability_index_raw.min():.4f} - {vulnerability_index_raw.max():.4f}")
@@ -560,13 +512,10 @@ class GlobalFloodRiskRatioBased:
         print(f"  Range: {vulnerability_index_normalized.min():.3f} - {vulnerability_index_normalized.max():.3f}")
         print(f"  This is NOT used in risk calculation")
 
-        # ------------------------ Store All Results -----------------------------
-        # Save all calculated fields to the merged dataframe
+        # Save calculated fields to the merged dataframe.
         vulnerability_merged['elderly_ratio'] = elderly_ratio
-        # vulnerability_merged['education_ratio'] = education_ratio  # COMMENTED OUT: Not using education
-        vulnerability_merged['V1_elderly_normalized'] = V1_normalized  # Reference only
-        # vulnerability_merged['V2_education_normalized'] = V2_normalized  # Reference only  # COMMENTED OUT: Not using education
-        vulnerability_merged['vulnerability_index'] = vulnerability_index_raw  # ← Used in risk calculation
+        vulnerability_merged['V1_elderly_normalized'] = V1_normalized
+        vulnerability_merged['vulnerability_index'] = vulnerability_index_raw
 
         # Store in class attribute
         self.vulnerability_data['combined'] = vulnerability_merged
@@ -581,7 +530,7 @@ class GlobalFloodRiskRatioBased:
 
         return True
 
-    # ==================== SECTION 3: RISK CALCULATION METHODS ====================
+    # Risk calculation
 
     def clear_risk_cache(self):
 
@@ -1337,7 +1286,7 @@ class GlobalFloodRiskRatioBased:
             spine.set_edgecolor('gray')
             spine.set_linewidth(0.8)
 
-        # White background as requested
+        # Keep the risk map legible against a neutral background.
         ax.set_facecolor("white")
 
         # Add pie chart showing risk distribution
@@ -1878,7 +1827,7 @@ def main():
         return
 
     # ------------------------- STEP 4: Calculate Risk ------------------------
-    # Force recalculation to ensure we're using the latest formula
+    # Recompute risk using the active configuration.
     if not risk_calculator.calculate_flood_risk(force_recalculate=True):
         print("\n ERROR: Failed to calculate flood risk. Exiting.")
         return

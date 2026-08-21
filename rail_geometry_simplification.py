@@ -147,7 +147,7 @@ def simplify_shapefiles():
             print(f"  ERROR processing {country_stem}: {e}")
 
     print("-" * 50)
-    print("🎉 Simplification process complete! 🎉")
+    print("Simplification process complete.")
 
 if __name__ == "__main__":
     simplify_shapefiles()
